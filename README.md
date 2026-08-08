@@ -35,7 +35,7 @@ async def call_model():
     )
 
     response = await client.chat.completions.create(
-        model="google/gemini-flash-3.1",
+        model="google/gemini-2.5-flash",
         messages=[{"role": "user", "content": "Explain quantum computing in 2 sentences."}]
     )
     print(response.choices[0].message.content)
