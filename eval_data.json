@@ -1,0 +1,122 @@
+[
+  {
+    "id": 1,
+    "prompt": "What is the capital of Japan?",
+    "category": "simple_qa"
+  },
+  {
+    "id": 2,
+    "prompt": "Who wrote the play Romeo and Juliet?",
+    "category": "simple_qa"
+  },
+  {
+    "id": 3,
+    "prompt": "Define photosynthesis in one simple sentence.",
+    "category": "simple_qa"
+  },
+  {
+    "id": 4,
+    "prompt": "Extract all email addresses and phone numbers from this text into a clean JSON array: John (john@doc.com, 555-0192) and Sarah (sarah@work.org, 555-0143).",
+    "category": "formatting_extraction"
+  },
+  {
+    "id": 5,
+    "prompt": "Parse the following CSV data and convert it into a markdown table: Name,Age,Role\\nAlice,30,Engineer\\nBob,25,Designer.",
+    "category": "formatting_extraction"
+  },
+  {
+    "id": 6,
+    "prompt": "Extract key dates, event titles, and locations from this conference schedule into JSON format.",
+    "category": "formatting_extraction"
+  },
+  {
+    "id": 7,
+    "prompt": "Summarize the following 3-page research article into 3 key bullet points focusing on core methodology and findings.",
+    "category": "summarization_translation"
+  },
+  {
+    "id": 8,
+    "prompt": "Translate the following paragraph from English to Spanish while preserving technical terminology and formal tone.",
+    "category": "summarization_translation"
+  },
+  {
+    "id": 9,
+    "prompt": "Proofread and polish this executive summary for grammar, tone, and conciseness without altering key metrics.",
+    "category": "summarization_translation"
+  },
+  {
+    "id": 10,
+    "prompt": "Write a Python function to perform binary search on a sorted list of integers with O(log N) complexity.",
+    "category": "code_generation_debugging"
+  },
+  {
+    "id": 11,
+    "prompt": "Fix the memory leak and off-by-one index bug in this C++ pointer function.",
+    "category": "code_generation_debugging"
+  },
+  {
+    "id": 12,
+    "prompt": "Refactor this JavaScript async/await code to handle API retries and exponential backoff gracefully.",
+    "category": "code_generation_debugging"
+  },
+  {
+    "id": 13,
+    "prompt": "Write comprehensive unit tests using pytest for a thread-safe LRU cache utility class.",
+    "category": "code_generation_debugging"
+  },
+  {
+    "id": 14,
+    "prompt": "Solve the quadratic equation 2x^2 + 5x - 3 = 0 for x, showing all step-by-step algebraic steps.",
+    "category": "math_logic"
+  },
+  {
+    "id": 15,
+    "prompt": "What is the probability of rolling a sum of 7 or 11 when throwing two standard six-sided fair dice?",
+    "category": "math_logic"
+  },
+  {
+    "id": 16,
+    "prompt": "Find the derivative of f(x) = x^3 * sin(x) with respect to x using the product rule.",
+    "category": "math_logic"
+  },
+  {
+    "id": 17,
+    "prompt": "A logic puzzle: Alice is older than Bob, Charlie is younger than Alice but older than Bob. Who is the youngest?",
+    "category": "math_logic"
+  },
+  {
+    "id": 18,
+    "prompt": "Perform a multi-constraint root cause analysis on why a distributed database cluster experienced cascading node failures during peak traffic.",
+    "category": "complex_reasoning"
+  },
+  {
+    "id": 19,
+    "prompt": "Evaluate the complex economic, ethical, and regulatory trade-offs of mandating open-source AI models versus closed proprietary models.",
+    "category": "complex_reasoning"
+  },
+  {
+    "id": 20,
+    "prompt": "Synthesize the competing political, fiscal, and social arguments surrounding central bank digital currencies (CBDCs) for monetary policy stability.",
+    "category": "complex_reasoning"
+  },
+  {
+    "id": 21,
+    "prompt": "Given conflicting historical testimonies and ambiguous geological data, determine the most plausible timeline for the eruption event and explain your multi-step reasoning.",
+    "category": "complex_reasoning"
+  },
+  {
+    "id": 22,
+    "prompt": "Design a high-throughput, fault-tolerant microservice system architecture for a real-time global video streaming platform serving 10M concurrent users.",
+    "category": "creative_architecture"
+  },
+  {
+    "id": 23,
+    "prompt": "Brainstorm 5 innovative product features for an AI-powered personal productivity application aimed at remote developers.",
+    "category": "creative_architecture"
+  },
+  {
+    "id": 24,
+    "prompt": "Write a compelling science fiction short story set in a submerged underwater megacity suffering from power grid failures.",
+    "category": "creative_architecture"
+  }
+]

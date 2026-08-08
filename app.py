@@ -1,0 +1,522 @@
+import time
+import base64
+from typing import Optional, Dict, Any, List
+from fastapi import FastAPI, HTTPException, Path, UploadFile, File, Form
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel, Field
+
+import config
+from model import AsyncModelClient
+from session_manager import SessionManager
+from router import ModelRouter
+from file_processor import extract_file_content
+
+app = FastAPI(
+    title="Model Router Web Service",
+    description="High-concurrency model routing web service using OpenRouter across Google, OpenAI, and Anthropic.",
+    version="1.1.0",
+)
+
+# Long-lived singleton instances initialized at app startup
+client = AsyncModelClient()
+sessions = SessionManager()
+router = ModelRouter(model_client=client, session_manager=sessions)
+
+
+class AttachmentModel(BaseModel):
+    filename: str = Field(..., description="Name of attached document or code file.")
+    content: str = Field(..., description="Text or extracted context content of attached file.")
+
+
+class RouteRequest(BaseModel):
+    prompt: str = Field(..., description="The user prompt to route and process.")
+    session_id: Optional[str] = Field(None, description="Optional session ID to maintain conversation state.")
+    system_prompt: Optional[str] = Field(None, description="Optional system instruction.")
+    api_key: Optional[str] = Field(None, description="Optional OpenRouter API key for live model calls.")
+    attachments: Optional[List[AttachmentModel]] = Field(None, description="Optional attached document or code files.")
+
+
+class RouteResponse(BaseModel):
+    response: str
+    category: str
+    tier: str
+    model: str
+    fallback_used: bool
+    latency_seconds: float
+    usage: Dict[str, Any]
+    classification_reasoning: str
+    session_id: Optional[str] = None
+    primary_error: Optional[str] = None
+
+
+@app.get("/health", tags=["System"])
+async def health_check():
+    """Health check and active session status."""
+    return {
+        "status": "healthy",
+        "api_key_configured": client.is_available(),
+        "active_sessions": sessions.get_active_count(),
+        "default_timeout_seconds": config.DEFAULT_TIMEOUT,
+    }
+
+
+@app.post("/route", response_model=RouteResponse, tags=["Routing"])
+async def route_prompt(request: RouteRequest):
+    """
+    Main routing endpoint.
+    Accepts prompt + optional attachments + optional session_id + optional api_key, classifies, routes to model tier, and returns answer.
+    """
+    if not request.prompt.strip() and not request.attachments:
+        raise HTTPException(status_code=400, detail="Prompt or attached file is required.")
+
+    att_dicts = [{"filename": a.filename, "content": a.content} for a in request.attachments] if request.attachments else None
+
+    try:
+        result = await router.route_and_execute(
+            prompt=request.prompt,
+            session_id=request.session_id,
+            system_prompt=request.system_prompt,
+            api_key=request.api_key,
+            attachments=att_dicts,
+        )
+        return result
+    except Exception as err:
+        raise HTTPException(status_code=500, detail=str(err))
+
+
+@app.post("/upload_route", response_model=RouteResponse, tags=["Routing"])
+async def upload_file_route(
+    file: UploadFile = File(...),
+    prompt: Optional[str] = Form(""),
+    session_id: Optional[str] = Form(None),
+    api_key: Optional[str] = Form(None),
+):
+    """
+    Direct multipart file upload routing endpoint.
+    Accepts uploaded file (.py, .js, .pdf, .txt, .json, .csv, etc.), extracts content, and routes for AI analysis.
+    """
+    try:
+        content_bytes = await file.read()
+        extracted_text = extract_file_content(file.filename, content_bytes)
+        attachments = [{"filename": file.filename, "content": extracted_text}]
+
+        result = await router.route_and_execute(
+            prompt=prompt or f"Analyze the attached file '{file.filename}'",
+            session_id=session_id,
+            api_key=api_key,
+            attachments=attachments,
+        )
+        return result
+    except Exception as err:
+        raise HTTPException(status_code=500, detail=f"File upload error: {err}")
+
+
+@app.delete("/session/{session_id}", tags=["Session"])
+async def clear_session(session_id: str = Path(..., description="The session ID to clear")):
+    """Clear conversation history for a given session ID."""
+    cleared = sessions.clear_session(session_id)
+    if not cleared:
+        return {"message": f"Session '{session_id}' not found or already empty."}
+    return {"message": f"Session '{session_id}' cleared successfully."}
+
+
+@app.get("/", response_class=HTMLResponse, tags=["UI"])
+async def serve_ui():
+    """Interactive Web Chat UI for Model Router with Document/Code Upload support."""
+    return """<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Model Router Chat & Analysis</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-color: #0f172a;
+            --card-bg: #1e293b;
+            --accent-fast: #10b981;
+            --accent-mid: #3b82f6;
+            --accent-frontier: #8b5cf6;
+            --text-primary: #f8fafc;
+            --text-secondary: #94a3b8;
+            --border-color: #334155;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-primary);
+            display: flex;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        #sidebar {
+            width: 320px;
+            background: #111827;
+            border-right: 1px solid var(--border-color);
+            padding: 24px;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+
+        #sidebar h2 { font-size: 1.25rem; color: #fff; display: flex; align-items: center; gap: 8px; }
+        .tier-badge {
+            display: inline-block;
+            padding: 4px 10px;
+            border-radius: 9999px;
+            font-size: 0.75rem;
+            font-weight: 600;
+            text-transform: uppercase;
+        }
+        .badge-fast { background: rgba(16, 185, 129, 0.2); color: var(--accent-fast); border: 1px solid var(--accent-fast); }
+        .badge-mid { background: rgba(59, 130, 246, 0.2); color: var(--accent-mid); border: 1px solid var(--accent-mid); }
+        .badge-frontier { background: rgba(139, 92, 246, 0.2); color: var(--accent-frontier); border: 1px solid var(--accent-frontier); }
+
+        #chat-container {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            height: 100%;
+        }
+
+        #messages {
+            flex: 1;
+            overflow-y: auto;
+            padding: 32px;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+
+        .msg {
+            max-width: 80%;
+            padding: 16px 20px;
+            border-radius: 16px;
+            line-height: 1.6;
+            font-size: 0.95rem;
+        }
+
+        .msg.user {
+            align-self: flex-end;
+            background: #2563eb;
+            color: white;
+            border-bottom-right-radius: 4px;
+        }
+
+        .msg.assistant {
+            align-self: flex-start;
+            background: var(--card-bg);
+            border: 1px solid var(--border-color);
+            border-bottom-left-radius: 4px;
+        }
+
+        .meta-tag {
+            font-size: 0.75rem;
+            color: var(--text-secondary);
+            margin-top: 10px;
+            display: flex;
+            gap: 12px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        #input-area {
+            background: #111827;
+            border-top: 1px solid var(--border-color);
+            padding: 16px 32px 20px 32px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        #file-chips {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .file-chip {
+            background: #1e293b;
+            border: 1px solid var(--border-color);
+            padding: 6px 12px;
+            border-radius: 20px;
+            font-size: 0.8rem;
+            color: #38bdf8;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .file-chip span.remove {
+            color: #ef4444;
+            cursor: pointer;
+            font-weight: bold;
+        }
+
+        #input-container {
+            display: flex;
+            gap: 12px;
+            align-items: center;
+        }
+
+        textarea {
+            flex: 1;
+            background: #1e293b;
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 14px 18px;
+            color: white;
+            font-family: inherit;
+            font-size: 0.95rem;
+            resize: none;
+            outline: none;
+            height: 54px;
+        }
+        textarea:focus { border-color: #3b82f6; }
+
+        .btn-attach {
+            background: #1e293b;
+            border: 1px solid var(--border-color);
+            color: var(--text-secondary);
+            border-radius: 12px;
+            width: 48px;
+            height: 48px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            font-size: 1.2rem;
+            transition: all 0.2s;
+        }
+        .btn-attach:hover { background: #334155; color: #38bdf8; border-color: #38bdf8; }
+
+        button.btn-send {
+            background: #2563eb;
+            color: white;
+            border: none;
+            border-radius: 12px;
+            padding: 0 24px;
+            height: 48px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        button.btn-send:hover { background: #1d4ed8; }
+        button.btn-send:disabled { opacity: 0.5; cursor: not-allowed; }
+
+        .stat-card {
+            background: var(--card-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 16px;
+            font-size: 0.85rem;
+        }
+        .stat-card label { color: var(--text-secondary); font-size: 0.75rem; display: block; margin-bottom: 4px; }
+        .stat-card input {
+            width: 100%;
+            background: #0f172a;
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            padding: 8px;
+            color: white;
+            font-size: 0.85rem;
+            outline: none;
+        }
+
+        .btn-clear {
+            background: transparent;
+            border: 1px solid var(--border-color);
+            color: var(--text-secondary);
+            padding: 8px 12px;
+            border-radius: 8px;
+            font-size: 0.8rem;
+        }
+        .btn-clear:hover { background: #334155; color: white; }
+    </style>
+</head>
+<body>
+    <div id="sidebar">
+        <h2>🔀 Model Router</h2>
+        <p style="font-size:0.85rem; color: var(--text-secondary);">
+            Dynamic task classification & document/code analysis via OpenRouter (Google, OpenAI, Anthropic).
+        </p>
+
+        <div class="stat-card">
+            <label>OpenRouter API Key (Optional)</label>
+            <input type="password" id="apikey-input" placeholder="sk-or-v1-...">
+        </div>
+
+        <div class="stat-card">
+            <label>Session ID</label>
+            <input type="text" id="session-input" value="session-demo-1">
+        </div>
+
+        <div class="stat-card">
+            <label>Active Tier Lineup</label>
+            <div style="display:flex; flex-direction:column; gap:6px; margin-top:8px;">
+                <div><span class="tier-badge badge-fast">fast</span> Google Gemini 2.5 Flash</div>
+                <div><span class="tier-badge badge-mid">mid</span> OpenAI GPT-4o-Mini</div>
+                <div><span class="tier-badge badge-frontier">frontier</span> Anthropic Claude 3.5 Sonnet</div>
+            </div>
+        </div>
+
+        <div class="stat-card">
+            <label>Supported Files</label>
+            <div style="font-size:0.75rem; color:var(--text-secondary); margin-top:6px; line-height:1.4;">
+                📄 <b>Documents</b>: .pdf, .txt, .md, .csv, .json<br>
+                💻 <b>Code</b>: .py, .js, .ts, .html, .css, .cpp, .go, .rs
+            </div>
+        </div>
+
+        <button class="btn-clear" onclick="clearSession()">Clear Conversation State</button>
+    </div>
+
+    <div id="chat-container">
+        <div id="messages">
+            <div class="msg assistant">
+                Hello! Enter any prompt or attach code / documents below (📄 .pdf, 💻 .py, .js, .json, .csv). The router will automatically categorize the task and route it to the optimal model tier.
+            </div>
+        </div>
+
+        <div id="input-area">
+            <div id="file-chips"></div>
+            <div id="input-container">
+                <input type="file" id="file-input" style="display:none" onchange="handleFileSelect(event)" multiple>
+                <button class="btn-attach" onclick="document.getElementById('file-input').click()" title="Attach document or code file">📎</button>
+                <textarea id="prompt-input" placeholder="Type a message or instruction for attached files..." onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendPrompt();}"></textarea>
+                <button class="btn-send" id="send-btn" onclick="sendPrompt()">Send</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let attachedFiles = []; // [{filename: str, content: str}]
+
+        async function handleFileSelect(event) {
+            const files = event.target.files;
+            for (let i = 0; i < files.length; i++) {
+                const file = files[i];
+                try {
+                    const content = await readFileAsText(file);
+                    attachedFiles.push({ filename: file.name, content: content });
+                } catch (e) {
+                    alert('Error reading file ' + file.name + ': ' + e.message);
+                }
+            }
+            renderChips();
+            event.target.value = '';
+        }
+
+        function readFileAsText(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = (e) => resolve(e.target.result);
+                reader.onerror = (e) => reject(e);
+                reader.readAsText(file);
+            });
+        }
+
+        function renderChips() {
+            const chipsDiv = document.getElementById('file-chips');
+            chipsDiv.innerHTML = '';
+            attachedFiles.forEach((file, index) => {
+                chipsDiv.innerHTML += `
+                    <div class="file-chip">
+                        📄 ${escapeHtml(file.filename)}
+                        <span class="remove" onclick="removeFile(${index})">&times;</span>
+                    </div>
+                `;
+            });
+        }
+
+        function removeFile(index) {
+            attachedFiles.splice(index, 1);
+            renderChips();
+        }
+
+        async function sendPrompt() {
+            const input = document.getElementById('prompt-input');
+            const prompt = input.value.trim();
+            const sessionId = document.getElementById('session-input').value;
+            const apiKey = document.getElementById('apikey-input').value.trim();
+
+            if (!prompt && attachedFiles.length === 0) return;
+
+            const msgs = document.getElementById('messages');
+            let userDisplay = escapeHtml(prompt);
+            if (attachedFiles.length > 0) {
+                const fileNames = attachedFiles.map(f => `📄 ${escapeHtml(f.filename)}`).join(', ');
+                userDisplay = `<div><b>[Attached Files: ${fileNames}]</b></div>${userDisplay ? '<div>' + userDisplay + '</div>' : ''}`;
+            }
+
+            msgs.innerHTML += `<div class="msg user">${userDisplay}</div>`;
+            input.value = '';
+            const currentAttachments = [...attachedFiles];
+            attachedFiles = [];
+            renderChips();
+
+            msgs.scrollTop = msgs.scrollHeight;
+
+            const sendBtn = document.getElementById('send-btn');
+            sendBtn.disabled = true;
+
+            const loadingId = 'loading-' + Date.now();
+            msgs.innerHTML += `<div class="msg assistant" id="${loadingId}">Analyzing files & routing to model tier...</div>`;
+            msgs.scrollTop = msgs.scrollHeight;
+
+            try {
+                const reqBody = { prompt: prompt, session_id: sessionId };
+                if (apiKey) reqBody.api_key = apiKey;
+                if (currentAttachments.length > 0) reqBody.attachments = currentAttachments;
+
+                const res = await fetch('/route', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(reqBody)
+                });
+
+                if (!res.ok) {
+                    const errPayload = await res.json().catch(() => ({ detail: `HTTP ${res.status} Error` }));
+                    throw new Error(errPayload.detail || `HTTP ${res.status} Server Error`);
+                }
+
+                const data = await res.json();
+                document.getElementById(loadingId).remove();
+
+                const badgeClass = data.tier === 'frontier' ? 'badge-frontier' : (data.tier === 'mid' ? 'badge-mid' : 'badge-fast');
+
+                msgs.innerHTML += `
+                    <div class="msg assistant">
+                        <div>${escapeHtml(data.response).replace(/\\n/g, '<br>')}</div>
+                        <div class="meta-tag">
+                            <span class="tier-badge ${badgeClass}">${data.tier}</span>
+                            <span>Category: <b>${data.category}</b></span>
+                            <span>Model: <b>${data.model}</b></span>
+                            <span>Latency: <b>${data.latency_seconds}s</b></span>
+                        </div>
+                    </div>
+                `;
+            } catch(e) {
+                document.getElementById(loadingId).remove();
+                msgs.innerHTML += `<div class="msg assistant" style="border-color: #ef4444;">Error: ${e.message}</div>`;
+            } finally {
+                sendBtn.disabled = false;
+                msgs.scrollTop = msgs.scrollHeight;
+            }
+        }
+
+        async function clearSession() {
+            const sessionId = document.getElementById('session-input').value;
+            await fetch('/session/' + sessionId, { method: 'DELETE' });
+            document.getElementById('messages').innerHTML = '<div class="msg assistant">Session state cleared.</div>';
+        }
+
+        function escapeHtml(text) {
+            return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        }
+    </script>
+</body>
+</html>"""
