@@ -9,6 +9,7 @@ from prometheus_client import Counter, Histogram
 
 
 request_id_var = contextvars.ContextVar("request_id", default="-")
+OPERATIONAL_PATHS = frozenset({"/health", "/ready", "/metrics"})
 
 HTTP_REQUESTS = Counter(
     "router_http_requests_total",
@@ -61,6 +62,11 @@ def new_request_id(supplied: str | None = None) -> str:
 
 def metric_path(path: str) -> str:
     return "/session/{session_id}" if path.startswith("/session/") else path
+
+
+def should_observe_http_path(path: str) -> bool:
+    """Return whether a path represents user-facing API traffic."""
+    return path not in OPERATIONAL_PATHS
 
 
 def observe_route(result: dict) -> None:

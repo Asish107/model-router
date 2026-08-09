@@ -149,6 +149,35 @@ curl http://localhost:8000/metrics \
   -H "Authorization: Bearer $ROUTER_SERVICE_TOKEN"
 ```
 
+### Local Grafana dashboard
+
+With the Router API running on port `8010` using
+`ROUTER_SERVICE_TOKEN=local-test-token`, and the Slack worker metrics server
+running on port `9091`, start the local monitoring stack:
+
+```bash
+docker compose -f docker-compose.monitoring.yml up -d
+```
+
+Open:
+
+- Grafana: `http://127.0.0.1:3001` (`admin` / `admin` for local use)
+- Prometheus targets: `http://127.0.0.1:9090/targets`
+
+The provisioned **AI Model Router Overview** dashboard shows service uptime,
+request volume, error rate, latency percentiles, tier selection, model tokens,
+fallbacks, and Slack outcomes. Prometheus retains seven days of local metrics in
+a Docker volume.
+
+Stop the dashboards without deleting metrics:
+
+```bash
+docker compose -f docker-compose.monitoring.yml down
+```
+
+To deliberately delete the local Grafana and Prometheus data as well, add `-v`
+to that command.
+
 ---
 
 ## 🧪 Evaluation Benchmark
