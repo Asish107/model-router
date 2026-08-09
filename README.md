@@ -35,7 +35,7 @@ async def call_model():
     )
 
     response = await client.chat.completions.create(
-        model="google/gemini-2.5-flash",
+        model="google/gemini-3.5-flash-lite",
         messages=[{"role": "user", "content": "Explain quantum computing in 2 sentences."}]
     )
     print(response.choices[0].message.content)
@@ -49,10 +49,10 @@ asyncio.run(call_model())
 
 - ⚡ **Dynamic Task Classification**: Automatically categorizes user prompts into 7 task categories (`simple_qa`, `code_generation_debugging`, `math_logic`, `complex_reasoning`, `creative_architecture`, etc.).
 - 🎯 **Tiered Capability Lineup**:
-  - **Fast Tier** (`google/gemini-2.5-flash`): Simple Q&A, data formatting, translation (Google).
-  - **Mid Tier** (`openai/gpt-4o-mini`): Advanced code generation, math & STEM reasoning (OpenAI).
-  - **Frontier Tier** (`anthropic/claude-3.5-sonnet`): Complex multi-step reasoning, system architecture (Anthropic).
-- 🛡️ **Production Resilience**: One-retry fallback to `fast` tier on API failures or request timeouts.
+  - **Fast Tier** (`google/gemini-3.5-flash-lite`): Simple Q&A, formatting, summarization, and translation (Google).
+  - **Mid Tier** (`anthropic/claude-sonnet-5`): Code generation, debugging, math, and STEM reasoning (Anthropic).
+  - **Frontier Tier** (`openai/gpt-5.6-sol`): Complex multi-step reasoning and system architecture (OpenAI).
+- 🛡️ **Production Resilience**: One-retry fallback to the `fast` tier on API failures or request timeouts.
 - 📁 **Document & Code File Analysis**: Upload and analyze `.py`, `.js`, `.ts`, `.json`, `.csv`, `.md`, `.txt`, and `.pdf` files.
 - 🧠 **Multi-Turn Session Memory**: In-memory `SessionManager` maintaining context per `session_id`.
 - 📊 **Evaluation Benchmark Suite**: Evaluates classifier accuracy across 24 hand-labeled examples with confusion breakdown matrices.
@@ -67,9 +67,9 @@ graph TD
     A[User Prompt / File Attachment] --> B[FastAPI Web Server /route]
     B --> C[Async Task Classifier]
     C -->|Classify Prompt| D{Routing Table}
-    D -->|simple_qa / formatting| E[Fast Tier: Gemini 2.5 Flash]
-    D -->|code / math| F[Mid Tier: OpenAI GPT-4o-Mini]
-    D -->|complex / architecture| G[Frontier Tier: Claude 3.5 Sonnet]
+    D -->|simple / formatting / summaries| E[Fast Tier: Gemini 3.5 Flash-Lite]
+    D -->|code / math| F[Mid Tier: Claude Sonnet 5]
+    D -->|complex / architecture| G[Frontier Tier: GPT-5.6 Sol]
     E --> H[OpenRouter API]
     F --> H
     G --> H

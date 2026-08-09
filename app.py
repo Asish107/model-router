@@ -389,9 +389,9 @@ async def serve_ui():
         <div class="stat-card">
             <label>Active Tier Lineup</label>
             <div style="display:flex; flex-direction:column; gap:6px; margin-top:8px;">
-                <div><span class="tier-badge badge-fast">fast</span> Google Gemini 2.5 Flash</div>
-                <div><span class="tier-badge badge-mid">mid</span> OpenAI GPT-4o-Mini</div>
-                <div><span class="tier-badge badge-frontier">frontier</span> Anthropic Claude 3.5 Sonnet</div>
+                <div><span class="tier-badge badge-fast">fast</span> Google Gemini 3.5 Flash-Lite</div>
+                <div><span class="tier-badge badge-mid">mid</span> Anthropic Claude Sonnet 5</div>
+                <div><span class="tier-badge badge-frontier">frontier</span> OpenAI GPT-5.6 Sol</div>
             </div>
         </div>
 

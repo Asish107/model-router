@@ -36,15 +36,15 @@ ROUTING_TABLE = {
 # Model tier configurations (Verified live OpenRouter model IDs)
 TIER_CONFIGS = {
     "fast": {
-        "model": "google/gemini-2.5-flash",
+        "model": "google/gemini-3.5-flash-lite",
         "reasoning_effort": None,
     },
     "mid": {
-        "model": "openai/gpt-4o-mini",
+        "model": "anthropic/claude-sonnet-5",
         "reasoning_effort": None,
     },
     "frontier": {
-        "model": "anthropic/claude-3.5-sonnet",
+        "model": "openai/gpt-5.6-sol",
         "reasoning_effort": None,
     },
 }
