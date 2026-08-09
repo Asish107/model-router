@@ -2,8 +2,10 @@ import time
 import base64
 import hmac
 import os
+from collections import defaultdict, deque
+from threading import Lock
 from typing import Optional, Dict, Any, List
-from fastapi import Depends, FastAPI, Header, HTTPException, Path, UploadFile, File, Form
+from fastapi import Depends, FastAPI, Header, HTTPException, Path, Request, UploadFile, File, Form
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
@@ -23,6 +25,8 @@ app = FastAPI(
 client = AsyncModelClient()
 sessions = SessionManager()
 router = ModelRouter(model_client=client, session_manager=sessions)
+request_times = defaultdict(deque)
+request_times_lock = Lock()
 
 
 def require_service_token(authorization: Optional[str] = Header(None)) -> None:
@@ -42,6 +46,33 @@ def require_service_token(authorization: Optional[str] = Header(None)) -> None:
             status_code=401,
             detail="Missing or invalid service token.",
             headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
+def enforce_rate_limit(request: Request) -> None:
+    """Apply a process-local fixed-window guardrail to protected API calls."""
+    client_id = request.client.host if request.client else "unknown"
+    now = time.monotonic()
+    cutoff = now - config.RATE_LIMIT_WINDOW_SECONDS
+    with request_times_lock:
+        timestamps = request_times[client_id]
+        while timestamps and timestamps[0] <= cutoff:
+            timestamps.popleft()
+        if len(timestamps) >= config.RATE_LIMIT_REQUESTS:
+            raise HTTPException(
+                status_code=429,
+                detail="Rate limit exceeded. Try again later.",
+                headers={"Retry-After": str(config.RATE_LIMIT_WINDOW_SECONDS)},
+            )
+        timestamps.append(now)
+
+
+def enforce_request_guardrails(request: "RouteRequest") -> None:
+    attachment_chars = sum(len(item.content) for item in request.attachments or [])
+    if len(request.prompt) + attachment_chars > config.MAX_PROMPT_CHARS:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Prompt and attachments exceed the {config.MAX_PROMPT_CHARS}-character limit.",
         )
 
 
@@ -84,13 +115,18 @@ async def health_check():
 
 
 @app.post("/route", response_model=RouteResponse, tags=["Routing"])
-async def route_prompt(request: RouteRequest, _: None = Depends(require_service_token)):
+async def route_prompt(
+    request: RouteRequest,
+    _: None = Depends(require_service_token),
+    __: None = Depends(enforce_rate_limit),
+):
     """
     Main routing endpoint.
     Accepts prompt + optional attachments + optional session_id + optional api_key, classifies, routes to model tier, and returns answer.
     """
     if not request.prompt.strip() and not request.attachments:
         raise HTTPException(status_code=400, detail="Prompt or attached file is required.")
+    enforce_request_guardrails(request)
 
     att_dicts = [{"filename": a.filename, "content": a.content} for a in request.attachments] if request.attachments else None
 
@@ -114,6 +150,7 @@ async def upload_file_route(
     session_id: Optional[str] = Form(None),
     api_key: Optional[str] = Form(None),
     _: None = Depends(require_service_token),
+    __: None = Depends(enforce_rate_limit),
 ):
     """
     Direct multipart file upload routing endpoint.
@@ -122,6 +159,11 @@ async def upload_file_route(
     try:
         content_bytes = await file.read()
         extracted_text = extract_file_content(file.filename, content_bytes)
+        if len(prompt or "") + len(extracted_text) > config.MAX_PROMPT_CHARS:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Prompt and attachment exceed the {config.MAX_PROMPT_CHARS}-character limit.",
+            )
         attachments = [{"filename": file.filename, "content": extracted_text}]
 
         result = await router.route_and_execute(
@@ -131,6 +173,8 @@ async def upload_file_route(
             attachments=attachments,
         )
         return result
+    except HTTPException:
+        raise
     except Exception as err:
         raise HTTPException(status_code=500, detail=f"File upload error: {err}")
 
@@ -139,6 +183,7 @@ async def upload_file_route(
 async def clear_session(
     session_id: str = Path(..., description="The session ID to clear"),
     _: None = Depends(require_service_token),
+    __: None = Depends(enforce_rate_limit),
 ):
     """Clear conversation history for a given session ID."""
     cleared = sessions.clear_session(session_id)

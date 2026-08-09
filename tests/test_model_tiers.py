@@ -21,3 +21,9 @@ def test_expected_models_are_configured():
     assert config.TIER_CONFIGS["fast"]["model"] == "google/gemini-3.5-flash-lite"
     assert config.TIER_CONFIGS["mid"]["model"] == "anthropic/claude-sonnet-5"
     assert config.TIER_CONFIGS["frontier"]["model"] == "openai/gpt-5.6-sol"
+
+
+def test_cost_guardrails_have_bounded_defaults():
+    assert 0 < config.MAX_OUTPUT_TOKENS <= 1000
+    assert 0 < config.MAX_PROMPT_CHARS <= 20000
+    assert 0 < config.RATE_LIMIT_REQUESTS <= 60

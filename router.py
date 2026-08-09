@@ -88,7 +88,9 @@ class ModelRouter:
 
         # Step 4: Execute call to target tier
         try:
-            response = await active_client.call_tier(target_tier, messages)
+            response = await active_client.call_tier(
+                target_tier, messages, max_tokens=config.MAX_OUTPUT_TOKENS
+            )
             assistant_content = response["content"]
             fallback_used = False
             primary_error = None
@@ -97,7 +99,9 @@ class ModelRouter:
             if target_tier != "fast":
                 print(f"[Warning] Call to tier '{target_tier}' failed ({primary_err}). Retrying fallback on 'fast' tier.")
                 try:
-                    fallback_response = await active_client.call_tier("fast", messages)
+                    fallback_response = await active_client.call_tier(
+                        "fast", messages, max_tokens=config.MAX_OUTPUT_TOKENS
+                    )
                     assistant_content = fallback_response["content"]
                     model_name = fallback_response["model"]
                     response = fallback_response

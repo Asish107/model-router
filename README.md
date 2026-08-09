@@ -53,6 +53,7 @@ asyncio.run(call_model())
   - **Mid Tier** (`anthropic/claude-sonnet-5`): Code generation, debugging, math, and STEM reasoning (Anthropic).
   - **Frontier Tier** (`openai/gpt-5.6-sol`): Complex multi-step reasoning and system architecture (OpenAI).
 - 🛡️ **Production Resilience**: One-retry fallback to the `fast` tier on API failures or request timeouts.
+- 💸 **Cost & Abuse Guardrails**: Configurable input size, output token, and per-client request limits.
 - 📁 **Document & Code File Analysis**: Upload and analyze `.py`, `.js`, `.ts`, `.json`, `.csv`, `.md`, `.txt`, and `.pdf` files.
 - 🧠 **Multi-Turn Session Memory**: In-memory `SessionManager` maintaining context per `session_id`.
 - 📊 **Evaluation Benchmark Suite**: Evaluates classifier accuracy across 24 hand-labeled examples with confusion breakdown matrices.
@@ -95,6 +96,12 @@ export OPENROUTER_API_KEY=sk-or-v1-your-key-here
 # Protect routing and session endpoints in deployed environments
 export ROUTER_SERVICE_TOKEN=replace-with-a-long-random-secret
 
+# Cost and abuse limits
+export MAX_PROMPT_CHARS=20000
+export MAX_OUTPUT_TOKENS=800
+export RATE_LIMIT_REQUESTS=20
+export RATE_LIMIT_WINDOW_SECONDS=60
+
 # 4. Start Web Server
 uvicorn app:app --reload --port 8000
 ```
@@ -111,6 +118,8 @@ curl http://localhost:8000/route \
 ```
 
 The browser UI has a Router Service Token field for local testing. For a public web deployment, replace this shared-secret input with user authentication and a server-side session; do not distribute the shared service token to untrusted users.
+
+The built-in rate limiter is intentionally process-local and suitable for a single application instance. Before horizontally scaling, move rate-limit state to Redis or another shared store so limits apply across every replica.
 
 ---
 
