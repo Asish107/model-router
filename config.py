@@ -36,15 +36,15 @@ ROUTING_TABLE = {
 # Model tier configurations (Verified live OpenRouter model IDs)
 TIER_CONFIGS = {
     "fast": {
-        "model": "google/gemini-2.5-flash",
+        "model": "google/gemini-3.5-flash-lite",
         "reasoning_effort": None,
     },
     "mid": {
-        "model": "openai/gpt-4o-mini",
+        "model": "anthropic/claude-sonnet-5",
         "reasoning_effort": None,
     },
     "frontier": {
-        "model": "anthropic/claude-3.5-sonnet",
+        "model": "openai/gpt-5.6-sol",
         "reasoning_effort": None,
     },
 }
@@ -52,8 +52,19 @@ TIER_CONFIGS = {
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_TIMEOUT = 30.0  # seconds
 MAX_SESSION_HISTORY = 20  # max turns saved per session_id
+APP_ENV = os.environ.get("APP_ENV", "development").lower()
+MAX_PROMPT_CHARS = int(os.environ.get("MAX_PROMPT_CHARS", "20000"))
+MAX_UPLOAD_BYTES = int(os.environ.get("MAX_UPLOAD_BYTES", str(5 * 1024 * 1024)))
+MAX_OUTPUT_TOKENS = int(os.environ.get("MAX_OUTPUT_TOKENS", "800"))
+RATE_LIMIT_REQUESTS = int(os.environ.get("RATE_LIMIT_REQUESTS", "20"))
+RATE_LIMIT_WINDOW_SECONDS = int(os.environ.get("RATE_LIMIT_WINDOW_SECONDS", "60"))
+ENABLE_FRONTIER = os.environ.get("ENABLE_FRONTIER", "false").lower() in {"1", "true", "yes"}
 PORT = 8000
 
 def get_openrouter_api_key():
     """Retrieve OpenRouter API key from environment variables."""
     return os.environ.get("OPENROUTER_API_KEY", "")
+
+
+def is_production() -> bool:
+    return APP_ENV == "production"

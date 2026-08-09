@@ -1,7 +1,12 @@
 import time
 import base64
+import hmac
+import os
+from collections import defaultdict, deque
+from contextlib import asynccontextmanager
+from threading import Lock
 from typing import Optional, Dict, Any, List
-from fastapi import FastAPI, HTTPException, Path, UploadFile, File, Form
+from fastapi import Depends, FastAPI, Header, HTTPException, Path, Request, UploadFile, File, Form
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
@@ -11,16 +16,97 @@ from session_manager import SessionManager
 from router import ModelRouter
 from file_processor import extract_file_content
 
+def validate_production_settings() -> None:
+    """Fail startup when a production deployment is missing required secrets."""
+    if config.is_production() and not os.environ.get("ROUTER_SERVICE_TOKEN", "").strip():
+        raise RuntimeError("ROUTER_SERVICE_TOKEN is required when APP_ENV=production.")
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    validate_production_settings()
+    yield
+
+
 app = FastAPI(
     title="Model Router Web Service",
     description="High-concurrency model routing web service using OpenRouter across Google, OpenAI, and Anthropic.",
     version="1.1.0",
+    lifespan=lifespan,
 )
 
 # Long-lived singleton instances initialized at app startup
 client = AsyncModelClient()
 sessions = SessionManager()
 router = ModelRouter(model_client=client, session_manager=sessions)
+request_times = defaultdict(deque)
+request_times_lock = Lock()
+
+
+def require_service_token(authorization: Optional[str] = Header(None)) -> None:
+    """Validate the shared bearer token when service authentication is enabled."""
+    expected_token = os.environ.get("ROUTER_SERVICE_TOKEN", "").strip()
+    if not expected_token:
+        if config.is_production():
+            raise HTTPException(
+                status_code=503,
+                detail="Router service authentication is not configured.",
+            )
+        return
+
+    scheme, _, supplied_token = (authorization or "").partition(" ")
+    token_is_valid = (
+        scheme.lower() == "bearer"
+        and bool(supplied_token)
+        and hmac.compare_digest(supplied_token, expected_token)
+    )
+    if not token_is_valid:
+        raise HTTPException(
+            status_code=401,
+            detail="Missing or invalid service token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
+def enforce_rate_limit(request: Request) -> None:
+    """Apply a process-local fixed-window guardrail to protected API calls."""
+    client_id = request.client.host if request.client else "unknown"
+    now = time.monotonic()
+    cutoff = now - config.RATE_LIMIT_WINDOW_SECONDS
+    with request_times_lock:
+        timestamps = request_times[client_id]
+        while timestamps and timestamps[0] <= cutoff:
+            timestamps.popleft()
+        if len(timestamps) >= config.RATE_LIMIT_REQUESTS:
+            raise HTTPException(
+                status_code=429,
+                detail="Rate limit exceeded. Try again later.",
+                headers={"Retry-After": str(config.RATE_LIMIT_WINDOW_SECONDS)},
+            )
+        timestamps.append(now)
+
+
+def enforce_request_guardrails(request: "RouteRequest") -> None:
+    attachment_chars = sum(len(item.content) for item in request.attachments or [])
+    if len(request.prompt) + attachment_chars > config.MAX_PROMPT_CHARS:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Prompt and attachments exceed the {config.MAX_PROMPT_CHARS}-character limit.",
+        )
+
+
+async def read_upload_limited(file: UploadFile) -> bytes:
+    """Read an upload incrementally and reject it once the byte limit is exceeded."""
+    content = bytearray()
+    chunk_size = 64 * 1024
+    while chunk := await file.read(chunk_size):
+        content.extend(chunk)
+        if len(content) > config.MAX_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Uploaded file exceeds the {config.MAX_UPLOAD_BYTES}-byte limit.",
+            )
+    return bytes(content)
 
 
 class AttachmentModel(BaseModel):
@@ -55,19 +141,26 @@ async def health_check():
     return {
         "status": "healthy",
         "api_key_configured": client.is_available(),
+        "service_auth_configured": bool(os.environ.get("ROUTER_SERVICE_TOKEN", "").strip()),
+        "frontier_enabled": config.ENABLE_FRONTIER,
         "active_sessions": sessions.get_active_count(),
         "default_timeout_seconds": config.DEFAULT_TIMEOUT,
     }
 
 
 @app.post("/route", response_model=RouteResponse, tags=["Routing"])
-async def route_prompt(request: RouteRequest):
+async def route_prompt(
+    request: RouteRequest,
+    _: None = Depends(require_service_token),
+    __: None = Depends(enforce_rate_limit),
+):
     """
     Main routing endpoint.
     Accepts prompt + optional attachments + optional session_id + optional api_key, classifies, routes to model tier, and returns answer.
     """
     if not request.prompt.strip() and not request.attachments:
         raise HTTPException(status_code=400, detail="Prompt or attached file is required.")
+    enforce_request_guardrails(request)
 
     att_dicts = [{"filename": a.filename, "content": a.content} for a in request.attachments] if request.attachments else None
 
@@ -90,14 +183,21 @@ async def upload_file_route(
     prompt: Optional[str] = Form(""),
     session_id: Optional[str] = Form(None),
     api_key: Optional[str] = Form(None),
+    _: None = Depends(require_service_token),
+    __: None = Depends(enforce_rate_limit),
 ):
     """
     Direct multipart file upload routing endpoint.
     Accepts uploaded file (.py, .js, .pdf, .txt, .json, .csv, etc.), extracts content, and routes for AI analysis.
     """
     try:
-        content_bytes = await file.read()
+        content_bytes = await read_upload_limited(file)
         extracted_text = extract_file_content(file.filename, content_bytes)
+        if len(prompt or "") + len(extracted_text) > config.MAX_PROMPT_CHARS:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Prompt and attachment exceed the {config.MAX_PROMPT_CHARS}-character limit.",
+            )
         attachments = [{"filename": file.filename, "content": extracted_text}]
 
         result = await router.route_and_execute(
@@ -107,12 +207,18 @@ async def upload_file_route(
             attachments=attachments,
         )
         return result
+    except HTTPException:
+        raise
     except Exception as err:
         raise HTTPException(status_code=500, detail=f"File upload error: {err}")
 
 
 @app.delete("/session/{session_id}", tags=["Session"])
-async def clear_session(session_id: str = Path(..., description="The session ID to clear")):
+async def clear_session(
+    session_id: str = Path(..., description="The session ID to clear"),
+    _: None = Depends(require_service_token),
+    __: None = Depends(enforce_rate_limit),
+):
     """Clear conversation history for a given session ID."""
     cleared = sessions.clear_session(session_id)
     if not cleared:
@@ -350,6 +456,11 @@ async def serve_ui():
         </div>
 
         <div class="stat-card">
+            <label>Router Service Token (Required when enabled)</label>
+            <input type="password" id="service-token-input" placeholder="Bearer token">
+        </div>
+
+        <div class="stat-card">
             <label>Session ID</label>
             <input type="text" id="session-input" value="session-demo-1">
         </div>
@@ -357,9 +468,9 @@ async def serve_ui():
         <div class="stat-card">
             <label>Active Tier Lineup</label>
             <div style="display:flex; flex-direction:column; gap:6px; margin-top:8px;">
-                <div><span class="tier-badge badge-fast">fast</span> Google Gemini 2.5 Flash</div>
-                <div><span class="tier-badge badge-mid">mid</span> OpenAI GPT-4o-Mini</div>
-                <div><span class="tier-badge badge-frontier">frontier</span> Anthropic Claude 3.5 Sonnet</div>
+                <div><span class="tier-badge badge-fast">fast</span> Google Gemini 3.5 Flash-Lite</div>
+                <div><span class="tier-badge badge-mid">mid</span> Anthropic Claude Sonnet 5</div>
+                <div><span class="tier-badge badge-frontier">frontier</span> OpenAI GPT-5.6 Sol</div>
             </div>
         </div>
 
@@ -442,6 +553,7 @@ async def serve_ui():
             const prompt = input.value.trim();
             const sessionId = document.getElementById('session-input').value;
             const apiKey = document.getElementById('apikey-input').value.trim();
+            const serviceToken = document.getElementById('service-token-input').value.trim();
 
             if (!prompt && attachedFiles.length === 0) return;
 
@@ -474,7 +586,10 @@ async def serve_ui():
 
                 const res = await fetch('/route', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: {
+                        'Content-Type': 'application/json',
+                        ...(serviceToken ? { 'Authorization': `Bearer ${serviceToken}` } : {})
+                    },
                     body: JSON.stringify(reqBody)
                 });
 
@@ -510,7 +625,11 @@ async def serve_ui():
 
         async function clearSession() {
             const sessionId = document.getElementById('session-input').value;
-            await fetch('/session/' + sessionId, { method: 'DELETE' });
+            const serviceToken = document.getElementById('service-token-input').value.trim();
+            await fetch('/session/' + sessionId, {
+                method: 'DELETE',
+                headers: serviceToken ? { 'Authorization': `Bearer ${serviceToken}` } : {}
+            });
             document.getElementById('messages').innerHTML = '<div class="msg assistant">Session state cleared.</div>';
         }
 

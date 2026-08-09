@@ -35,7 +35,7 @@ async def call_model():
     )
 
     response = await client.chat.completions.create(
-        model="google/gemini-2.5-flash",
+        model="google/gemini-3.5-flash-lite",
         messages=[{"role": "user", "content": "Explain quantum computing in 2 sentences."}]
     )
     print(response.choices[0].message.content)
@@ -49,10 +49,11 @@ asyncio.run(call_model())
 
 - ⚡ **Dynamic Task Classification**: Automatically categorizes user prompts into 7 task categories (`simple_qa`, `code_generation_debugging`, `math_logic`, `complex_reasoning`, `creative_architecture`, etc.).
 - 🎯 **Tiered Capability Lineup**:
-  - **Fast Tier** (`google/gemini-2.5-flash`): Simple Q&A, data formatting, translation (Google).
-  - **Mid Tier** (`openai/gpt-4o-mini`): Advanced code generation, math & STEM reasoning (OpenAI).
-  - **Frontier Tier** (`anthropic/claude-3.5-sonnet`): Complex multi-step reasoning, system architecture (Anthropic).
-- 🛡️ **Production Resilience**: One-retry fallback to `fast` tier on API failures or request timeouts.
+  - **Fast Tier** (`google/gemini-3.5-flash-lite`): Simple Q&A, formatting, summarization, and translation (Google).
+  - **Mid Tier** (`anthropic/claude-sonnet-5`): Code generation, debugging, math, and STEM reasoning (Anthropic).
+  - **Frontier Tier** (`openai/gpt-5.6-sol`): Complex multi-step reasoning and system architecture (OpenAI).
+- 🛡️ **Production Resilience**: One-retry fallback to the `fast` tier on API failures or request timeouts.
+- 💸 **Cost & Abuse Guardrails**: Configurable input size, output token, and per-client request limits.
 - 📁 **Document & Code File Analysis**: Upload and analyze `.py`, `.js`, `.ts`, `.json`, `.csv`, `.md`, `.txt`, and `.pdf` files.
 - 🧠 **Multi-Turn Session Memory**: In-memory `SessionManager` maintaining context per `session_id`.
 - 📊 **Evaluation Benchmark Suite**: Evaluates classifier accuracy across 24 hand-labeled examples with confusion breakdown matrices.
@@ -67,9 +68,9 @@ graph TD
     A[User Prompt / File Attachment] --> B[FastAPI Web Server /route]
     B --> C[Async Task Classifier]
     C -->|Classify Prompt| D{Routing Table}
-    D -->|simple_qa / formatting| E[Fast Tier: Gemini 2.5 Flash]
-    D -->|code / math| F[Mid Tier: OpenAI GPT-4o-Mini]
-    D -->|complex / architecture| G[Frontier Tier: Claude 3.5 Sonnet]
+    D -->|simple / formatting / summaries| E[Fast Tier: Gemini 3.5 Flash-Lite]
+    D -->|code / math| F[Mid Tier: Claude Sonnet 5]
+    D -->|complex / architecture| G[Frontier Tier: GPT-5.6 Sol]
     E --> H[OpenRouter API]
     F --> H
     G --> H
@@ -92,11 +93,46 @@ pip install fastapi uvicorn openai pymupdf httpx
 # 3. Export API Key
 export OPENROUTER_API_KEY=sk-or-v1-your-key-here
 
+# Protect routing and session endpoints in deployed environments
+export APP_ENV=production
+export ROUTER_SERVICE_TOKEN=replace-with-a-long-random-secret
+
+# Cost and abuse limits
+export MAX_PROMPT_CHARS=20000
+export MAX_UPLOAD_BYTES=5242880
+export MAX_OUTPUT_TOKENS=800
+export RATE_LIMIT_REQUESTS=20
+export RATE_LIMIT_WINDOW_SECONDS=60
+
+# Keep expensive GPT-5.6 Sol calls disabled until deliberately needed
+export ENABLE_FRONTIER=false
+
 # 4. Start Web Server
 uvicorn app:app --reload --port 8000
 ```
 
 Open **`http://localhost:8000/`** in your browser to launch the Web UI.
+
+When `ROUTER_SERVICE_TOKEN` is set, clients must send it as a bearer token:
+
+```bash
+curl http://localhost:8000/route \
+  -H "Authorization: Bearer $ROUTER_SERVICE_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"prompt":"Hello"}'
+```
+
+The browser UI has a Router Service Token field for local testing. For a public web deployment, replace this shared-secret input with user authentication and a server-side session; do not distribute the shared service token to untrusted users.
+
+Production authentication fails closed: when `APP_ENV=production`, the service refuses to start and protected endpoints return unavailable if `ROUTER_SERVICE_TOKEN` is missing. Development mode permits an unset token for local-only testing.
+
+Uploads are read in chunks and rejected once they exceed `MAX_UPLOAD_BYTES` (5 MiB by default), before document extraction begins.
+
+The built-in rate limiter is intentionally process-local and suitable for a single application instance. Before horizontally scaling, move rate-limit state to Redis or another shared store so limits apply across every replica.
+
+The frontier model is opt-in. With the default `ENABLE_FRONTIER=false`, prompts classified as complex reasoning or architecture use the mid tier instead. Set it to `true` only when you intentionally want GPT-5.6 Sol usage.
+
+The Docker image binds to the platform-provided `PORT` environment variable and defaults to port 8000 locally.
 
 ---
 
@@ -126,7 +162,7 @@ Accuracy:      100.00%
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
 | `GET` | `/` | Serves interactive Web Chat UI |
-| `GET` | `/health` | Server health check & active sessions count |
-| `POST` | `/route` | Main routing API endpoint (accepts prompt, session_id, attachments, api_key) |
-| `POST` | `/upload_route` | Multipart file upload routing endpoint |
-| `DELETE` | `/session/{id}` | Clears conversation state for session |
+| `GET` | `/health` | Public health check, auth status, and active sessions count |
+| `POST` | `/route` | Protected routing API endpoint (accepts prompt, session_id, attachments, api_key) |
+| `POST` | `/upload_route` | Protected multipart file upload routing endpoint |
+| `DELETE` | `/session/{id}` | Protected endpoint that clears conversation state |
