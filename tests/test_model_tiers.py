@@ -27,3 +27,4 @@ def test_cost_guardrails_have_bounded_defaults():
     assert 0 < config.MAX_OUTPUT_TOKENS <= 1000
     assert 0 < config.MAX_PROMPT_CHARS <= 20000
     assert 0 < config.RATE_LIMIT_REQUESTS <= 60
+    assert config.ENABLE_FRONTIER is False

@@ -56,6 +56,7 @@ MAX_PROMPT_CHARS = int(os.environ.get("MAX_PROMPT_CHARS", "20000"))
 MAX_OUTPUT_TOKENS = int(os.environ.get("MAX_OUTPUT_TOKENS", "800"))
 RATE_LIMIT_REQUESTS = int(os.environ.get("RATE_LIMIT_REQUESTS", "20"))
 RATE_LIMIT_WINDOW_SECONDS = int(os.environ.get("RATE_LIMIT_WINDOW_SECONDS", "60"))
+ENABLE_FRONTIER = os.environ.get("ENABLE_FRONTIER", "false").lower() in {"1", "true", "yes"}
 PORT = 8000
 
 def get_openrouter_api_key():

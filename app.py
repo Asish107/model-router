@@ -109,6 +109,7 @@ async def health_check():
         "status": "healthy",
         "api_key_configured": client.is_available(),
         "service_auth_configured": bool(os.environ.get("ROUTER_SERVICE_TOKEN", "").strip()),
+        "frontier_enabled": config.ENABLE_FRONTIER,
         "active_sessions": sessions.get_active_count(),
         "default_timeout_seconds": config.DEFAULT_TIMEOUT,
     }

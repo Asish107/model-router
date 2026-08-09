@@ -102,6 +102,9 @@ export MAX_OUTPUT_TOKENS=800
 export RATE_LIMIT_REQUESTS=20
 export RATE_LIMIT_WINDOW_SECONDS=60
 
+# Keep expensive GPT-5.6 Sol calls disabled until deliberately needed
+export ENABLE_FRONTIER=false
+
 # 4. Start Web Server
 uvicorn app:app --reload --port 8000
 ```
@@ -120,6 +123,8 @@ curl http://localhost:8000/route \
 The browser UI has a Router Service Token field for local testing. For a public web deployment, replace this shared-secret input with user authentication and a server-side session; do not distribute the shared service token to untrusted users.
 
 The built-in rate limiter is intentionally process-local and suitable for a single application instance. Before horizontally scaling, move rate-limit state to Redis or another shared store so limits apply across every replica.
+
+The frontier model is opt-in. With the default `ENABLE_FRONTIER=false`, prompts classified as complex reasoning or architecture use the mid tier instead. Set it to `true` only when you intentionally want GPT-5.6 Sol usage.
 
 ---
 

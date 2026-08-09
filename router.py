@@ -52,6 +52,8 @@ class ModelRouter:
 
         # Step 2: Determine target tier
         target_tier = config.ROUTING_TABLE.get(category, "fast")
+        if target_tier == "frontier" and not config.ENABLE_FRONTIER:
+            target_tier = "mid"
         tier_cfg = config.TIER_CONFIGS.get(target_tier, {})
         model_name = tier_cfg.get("model", "unknown")
 
