@@ -26,6 +26,7 @@ from observability import (
     new_request_id,
     observe_route,
     request_id_var,
+    should_observe_http_path,
 )
 
 
@@ -66,8 +67,9 @@ async def observe_http_request(request: Request, call_next):
         return response
     finally:
         elapsed = timer.elapsed()
-        HTTP_REQUESTS.labels(request.method, path, str(status_code)).inc()
-        HTTP_LATENCY.labels(request.method, path).observe(elapsed)
+        if should_observe_http_path(path):
+            HTTP_REQUESTS.labels(request.method, path, str(status_code)).inc()
+            HTTP_LATENCY.labels(request.method, path).observe(elapsed)
         logger.info(
             "request_completed method=%s path=%s status=%s duration_seconds=%.4f",
             request.method,
