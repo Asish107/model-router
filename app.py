@@ -3,6 +3,7 @@ import base64
 import hmac
 import os
 from collections import defaultdict, deque
+from contextlib import asynccontextmanager
 from threading import Lock
 from typing import Optional, Dict, Any, List
 from fastapi import Depends, FastAPI, Header, HTTPException, Path, Request, UploadFile, File, Form
@@ -15,10 +16,23 @@ from session_manager import SessionManager
 from router import ModelRouter
 from file_processor import extract_file_content
 
+def validate_production_settings() -> None:
+    """Fail startup when a production deployment is missing required secrets."""
+    if config.is_production() and not os.environ.get("ROUTER_SERVICE_TOKEN", "").strip():
+        raise RuntimeError("ROUTER_SERVICE_TOKEN is required when APP_ENV=production.")
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    validate_production_settings()
+    yield
+
+
 app = FastAPI(
     title="Model Router Web Service",
     description="High-concurrency model routing web service using OpenRouter across Google, OpenAI, and Anthropic.",
     version="1.1.0",
+    lifespan=lifespan,
 )
 
 # Long-lived singleton instances initialized at app startup
@@ -33,6 +47,11 @@ def require_service_token(authorization: Optional[str] = Header(None)) -> None:
     """Validate the shared bearer token when service authentication is enabled."""
     expected_token = os.environ.get("ROUTER_SERVICE_TOKEN", "").strip()
     if not expected_token:
+        if config.is_production():
+            raise HTTPException(
+                status_code=503,
+                detail="Router service authentication is not configured.",
+            )
         return
 
     scheme, _, supplied_token = (authorization or "").partition(" ")
@@ -74,6 +93,20 @@ def enforce_request_guardrails(request: "RouteRequest") -> None:
             status_code=413,
             detail=f"Prompt and attachments exceed the {config.MAX_PROMPT_CHARS}-character limit.",
         )
+
+
+async def read_upload_limited(file: UploadFile) -> bytes:
+    """Read an upload incrementally and reject it once the byte limit is exceeded."""
+    content = bytearray()
+    chunk_size = 64 * 1024
+    while chunk := await file.read(chunk_size):
+        content.extend(chunk)
+        if len(content) > config.MAX_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Uploaded file exceeds the {config.MAX_UPLOAD_BYTES}-byte limit.",
+            )
+    return bytes(content)
 
 
 class AttachmentModel(BaseModel):
@@ -158,7 +191,7 @@ async def upload_file_route(
     Accepts uploaded file (.py, .js, .pdf, .txt, .json, .csv, etc.), extracts content, and routes for AI analysis.
     """
     try:
-        content_bytes = await file.read()
+        content_bytes = await read_upload_limited(file)
         extracted_text = extract_file_content(file.filename, content_bytes)
         if len(prompt or "") + len(extracted_text) > config.MAX_PROMPT_CHARS:
             raise HTTPException(

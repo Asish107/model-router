@@ -94,10 +94,12 @@ pip install fastapi uvicorn openai pymupdf httpx
 export OPENROUTER_API_KEY=sk-or-v1-your-key-here
 
 # Protect routing and session endpoints in deployed environments
+export APP_ENV=production
 export ROUTER_SERVICE_TOKEN=replace-with-a-long-random-secret
 
 # Cost and abuse limits
 export MAX_PROMPT_CHARS=20000
+export MAX_UPLOAD_BYTES=5242880
 export MAX_OUTPUT_TOKENS=800
 export RATE_LIMIT_REQUESTS=20
 export RATE_LIMIT_WINDOW_SECONDS=60
@@ -122,9 +124,15 @@ curl http://localhost:8000/route \
 
 The browser UI has a Router Service Token field for local testing. For a public web deployment, replace this shared-secret input with user authentication and a server-side session; do not distribute the shared service token to untrusted users.
 
+Production authentication fails closed: when `APP_ENV=production`, the service refuses to start and protected endpoints return unavailable if `ROUTER_SERVICE_TOKEN` is missing. Development mode permits an unset token for local-only testing.
+
+Uploads are read in chunks and rejected once they exceed `MAX_UPLOAD_BYTES` (5 MiB by default), before document extraction begins.
+
 The built-in rate limiter is intentionally process-local and suitable for a single application instance. Before horizontally scaling, move rate-limit state to Redis or another shared store so limits apply across every replica.
 
 The frontier model is opt-in. With the default `ENABLE_FRONTIER=false`, prompts classified as complex reasoning or architecture use the mid tier instead. Set it to `true` only when you intentionally want GPT-5.6 Sol usage.
+
+The Docker image binds to the platform-provided `PORT` environment variable and defaults to port 8000 locally.
 
 ---
 

@@ -26,5 +26,6 @@ def test_expected_models_are_configured():
 def test_cost_guardrails_have_bounded_defaults():
     assert 0 < config.MAX_OUTPUT_TOKENS <= 1000
     assert 0 < config.MAX_PROMPT_CHARS <= 20000
+    assert 0 < config.MAX_UPLOAD_BYTES <= 5 * 1024 * 1024
     assert 0 < config.RATE_LIMIT_REQUESTS <= 60
     assert config.ENABLE_FRONTIER is False
