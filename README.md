@@ -4,6 +4,11 @@ An asynchronous, production-ready **Model Router Web Service** built with **Fast
 
 Instead of routing every prompt to an expensive frontier AI model or using a small model for complex reasoning/code, this router automatically categorizes incoming prompts and document attachments to select the optimal model tier (`fast`, `mid`, `frontier`).
 
+Slack integration is provided by the independently deployable
+[`Asish107/slack-ai-model-router`](https://github.com/Asish107/slack-ai-model-router)
+worker. Both the web UI and Slack use this service as the single source of truth
+for classification, model selection, fallbacks, usage, and session memory.
+
 ---
 
 ## 🔑 How to get & configure OpenRouter API Key
@@ -65,7 +70,9 @@ asyncio.run(call_model())
 
 ```mermaid
 graph TD
-    A[User Prompt / File Attachment] --> B[FastAPI Web Server /route]
+    A[Web UI / API client] --> B[FastAPI Web Server /route]
+    S[Slack mention] --> W[Slack Socket Mode worker]
+    W --> B
     B --> C[Async Task Classifier]
     C -->|Classify Prompt| D{Routing Table}
     D -->|simple / formatting / summaries| E[Fast Tier: Gemini 3.5 Flash-Lite]
@@ -76,6 +83,9 @@ graph TD
     G --> H
     H -->|Fallback on Error| E
     H --> I[Response + Metadata Output]
+    I --> A
+    I --> W
+    W --> S
 ```
 
 ---
@@ -84,11 +94,11 @@ graph TD
 
 ```bash
 # 1. Clone repository
-git clone https://github.com/your-username/model-router.git
+git clone https://github.com/Asish107/model-router.git
 cd model-router
 
 # 2. Install dependencies
-pip install fastapi uvicorn openai pymupdf httpx
+pip install -r requirements.txt
 
 # 3. Export API Key
 export OPENROUTER_API_KEY=sk-or-v1-your-key-here
@@ -133,6 +143,14 @@ The built-in rate limiter is intentionally process-local and suitable for a sing
 The frontier model is opt-in. With the default `ENABLE_FRONTIER=false`, prompts classified as complex reasoning or architecture use the mid tier instead. Set it to `true` only when you intentionally want GPT-5.6 Sol usage.
 
 The Docker image binds to the platform-provided `PORT` environment variable and defaults to port 8000 locally.
+
+## Security
+
+Keep `OPENROUTER_API_KEY` and `ROUTER_SERVICE_TOKEN` in environment variables or
+your deployment platform's secret manager. Never commit `.env` files or paste
+real credentials into documentation, screenshots, logs, issues, or pull
+requests. The repository ignores `.env` and `.env.local`; `.env.example`
+contains placeholders only.
 
 ## Observability
 
