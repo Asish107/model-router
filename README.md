@@ -134,6 +134,21 @@ The frontier model is opt-in. With the default `ENABLE_FRONTIER=false`, prompts 
 
 The Docker image binds to the platform-provided `PORT` environment variable and defaults to port 8000 locally.
 
+## Observability
+
+The API emits structured JSON logs and returns an `X-Request-ID` header on every request. Incoming `X-Request-ID` values are propagated, which lets a caller correlate its logs with the API logs.
+
+Operational metrics include HTTP request counts and latency, routing decisions, fallbacks, and reported token usage. Prompts, attachments, API keys, service tokens, and session IDs are not used as metric labels or deliberately written to logs.
+
+```bash
+# Readiness requires a configured OpenRouter client
+curl http://localhost:8000/ready
+
+# Metrics use the same bearer-token protection as routing endpoints
+curl http://localhost:8000/metrics \
+  -H "Authorization: Bearer $ROUTER_SERVICE_TOKEN"
+```
+
 ---
 
 ## 🧪 Evaluation Benchmark
@@ -163,6 +178,8 @@ Accuracy:      100.00%
 | :--- | :--- | :--- |
 | `GET` | `/` | Serves interactive Web Chat UI |
 | `GET` | `/health` | Public health check, auth status, and active sessions count |
+| `GET` | `/ready` | Readiness check for model access and production authentication |
+| `GET` | `/metrics` | Protected Prometheus metrics endpoint |
 | `POST` | `/route` | Protected routing API endpoint (accepts prompt, session_id, attachments, api_key) |
 | `POST` | `/upload_route` | Protected multipart file upload routing endpoint |
 | `DELETE` | `/session/{id}` | Protected endpoint that clears conversation state |
