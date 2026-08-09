@@ -1,13 +1,15 @@
 import time
 import base64
 import hmac
+import logging
 import os
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from threading import Lock
 from typing import Optional, Dict, Any, List
 from fastapi import Depends, FastAPI, Header, HTTPException, Path, Request, UploadFile, File, Form
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, Field
 
 import config
@@ -15,6 +17,20 @@ from model import AsyncModelClient
 from session_manager import SessionManager
 from router import ModelRouter
 from file_processor import extract_file_content
+from observability import (
+    HTTP_LATENCY,
+    HTTP_REQUESTS,
+    RequestTimer,
+    configure_logging,
+    metric_path,
+    new_request_id,
+    observe_route,
+    request_id_var,
+)
+
+
+configure_logging(os.environ.get("LOG_LEVEL", "INFO"))
+logger = logging.getLogger(__name__)
 
 def validate_production_settings() -> None:
     """Fail startup when a production deployment is missing required secrets."""
@@ -34,6 +50,32 @@ app = FastAPI(
     version="1.1.0",
     lifespan=lifespan,
 )
+
+
+@app.middleware("http")
+async def observe_http_request(request: Request, call_next):
+    request_id = new_request_id(request.headers.get("X-Request-ID"))
+    token = request_id_var.set(request_id)
+    timer = RequestTimer()
+    status_code = 500
+    path = metric_path(request.url.path)
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        response.headers["X-Request-ID"] = request_id
+        return response
+    finally:
+        elapsed = timer.elapsed()
+        HTTP_REQUESTS.labels(request.method, path, str(status_code)).inc()
+        HTTP_LATENCY.labels(request.method, path).observe(elapsed)
+        logger.info(
+            "request_completed method=%s path=%s status=%s duration_seconds=%.4f",
+            request.method,
+            path,
+            status_code,
+            elapsed,
+        )
+        request_id_var.reset(token)
 
 # Long-lived singleton instances initialized at app startup
 client = AsyncModelClient()
@@ -148,6 +190,22 @@ async def health_check():
     }
 
 
+@app.get("/ready", tags=["System"])
+async def readiness_check():
+    ready = client.is_available() and (
+        not config.is_production()
+        or bool(os.environ.get("ROUTER_SERVICE_TOKEN", "").strip())
+    )
+    if not ready:
+        raise HTTPException(status_code=503, detail="Router service is not ready.")
+    return {"status": "ready"}
+
+
+@app.get("/metrics", tags=["System"])
+async def metrics(_: None = Depends(require_service_token)):
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
 @app.post("/route", response_model=RouteResponse, tags=["Routing"])
 async def route_prompt(
     request: RouteRequest,
@@ -172,6 +230,7 @@ async def route_prompt(
             api_key=request.api_key,
             attachments=att_dicts,
         )
+        observe_route(result)
         return result
     except Exception as err:
         raise HTTPException(status_code=500, detail=str(err))
@@ -206,6 +265,7 @@ async def upload_file_route(
             api_key=api_key,
             attachments=attachments,
         )
+        observe_route(result)
         return result
     except HTTPException:
         raise
