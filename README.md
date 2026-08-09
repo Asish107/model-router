@@ -88,6 +88,15 @@ graph TD
     W --> S
 ```
 
+## 📸 Observability Demo
+
+The local Grafana dashboard tracks both services, API traffic, errors, latency,
+model routing, token usage, fallbacks, and Slack delivery outcomes.
+
+![Grafana service health showing the Router API and Slack worker up](docs/images/grafana-service-health.jpg)
+
+![Grafana model-tier routing and Slack delivery outcomes](docs/images/grafana-routing-metrics.jpg)
+
 ---
 
 ## 🛠️ Installation & Setup
