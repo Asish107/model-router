@@ -1,7 +1,9 @@
 import time
 import base64
+import hmac
+import os
 from typing import Optional, Dict, Any, List
-from fastapi import FastAPI, HTTPException, Path, UploadFile, File, Form
+from fastapi import Depends, FastAPI, Header, HTTPException, Path, UploadFile, File, Form
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
@@ -21,6 +23,26 @@ app = FastAPI(
 client = AsyncModelClient()
 sessions = SessionManager()
 router = ModelRouter(model_client=client, session_manager=sessions)
+
+
+def require_service_token(authorization: Optional[str] = Header(None)) -> None:
+    """Validate the shared bearer token when service authentication is enabled."""
+    expected_token = os.environ.get("ROUTER_SERVICE_TOKEN", "").strip()
+    if not expected_token:
+        return
+
+    scheme, _, supplied_token = (authorization or "").partition(" ")
+    token_is_valid = (
+        scheme.lower() == "bearer"
+        and bool(supplied_token)
+        and hmac.compare_digest(supplied_token, expected_token)
+    )
+    if not token_is_valid:
+        raise HTTPException(
+            status_code=401,
+            detail="Missing or invalid service token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
 
 class AttachmentModel(BaseModel):
@@ -55,13 +77,14 @@ async def health_check():
     return {
         "status": "healthy",
         "api_key_configured": client.is_available(),
+        "service_auth_configured": bool(os.environ.get("ROUTER_SERVICE_TOKEN", "").strip()),
         "active_sessions": sessions.get_active_count(),
         "default_timeout_seconds": config.DEFAULT_TIMEOUT,
     }
 
 
 @app.post("/route", response_model=RouteResponse, tags=["Routing"])
-async def route_prompt(request: RouteRequest):
+async def route_prompt(request: RouteRequest, _: None = Depends(require_service_token)):
     """
     Main routing endpoint.
     Accepts prompt + optional attachments + optional session_id + optional api_key, classifies, routes to model tier, and returns answer.
@@ -90,6 +113,7 @@ async def upload_file_route(
     prompt: Optional[str] = Form(""),
     session_id: Optional[str] = Form(None),
     api_key: Optional[str] = Form(None),
+    _: None = Depends(require_service_token),
 ):
     """
     Direct multipart file upload routing endpoint.
@@ -112,7 +136,10 @@ async def upload_file_route(
 
 
 @app.delete("/session/{session_id}", tags=["Session"])
-async def clear_session(session_id: str = Path(..., description="The session ID to clear")):
+async def clear_session(
+    session_id: str = Path(..., description="The session ID to clear"),
+    _: None = Depends(require_service_token),
+):
     """Clear conversation history for a given session ID."""
     cleared = sessions.clear_session(session_id)
     if not cleared:
@@ -350,6 +377,11 @@ async def serve_ui():
         </div>
 
         <div class="stat-card">
+            <label>Router Service Token (Required when enabled)</label>
+            <input type="password" id="service-token-input" placeholder="Bearer token">
+        </div>
+
+        <div class="stat-card">
             <label>Session ID</label>
             <input type="text" id="session-input" value="session-demo-1">
         </div>
@@ -442,6 +474,7 @@ async def serve_ui():
             const prompt = input.value.trim();
             const sessionId = document.getElementById('session-input').value;
             const apiKey = document.getElementById('apikey-input').value.trim();
+            const serviceToken = document.getElementById('service-token-input').value.trim();
 
             if (!prompt && attachedFiles.length === 0) return;
 
@@ -474,7 +507,10 @@ async def serve_ui():
 
                 const res = await fetch('/route', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: {
+                        'Content-Type': 'application/json',
+                        ...(serviceToken ? { 'Authorization': `Bearer ${serviceToken}` } : {})
+                    },
                     body: JSON.stringify(reqBody)
                 });
 
@@ -510,7 +546,11 @@ async def serve_ui():
 
         async function clearSession() {
             const sessionId = document.getElementById('session-input').value;
-            await fetch('/session/' + sessionId, { method: 'DELETE' });
+            const serviceToken = document.getElementById('service-token-input').value.trim();
+            await fetch('/session/' + sessionId, {
+                method: 'DELETE',
+                headers: serviceToken ? { 'Authorization': `Bearer ${serviceToken}` } : {}
+            });
             document.getElementById('messages').innerHTML = '<div class="msg assistant">Session state cleared.</div>';
         }
 

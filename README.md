@@ -92,11 +92,25 @@ pip install fastapi uvicorn openai pymupdf httpx
 # 3. Export API Key
 export OPENROUTER_API_KEY=sk-or-v1-your-key-here
 
+# Protect routing and session endpoints in deployed environments
+export ROUTER_SERVICE_TOKEN=replace-with-a-long-random-secret
+
 # 4. Start Web Server
 uvicorn app:app --reload --port 8000
 ```
 
 Open **`http://localhost:8000/`** in your browser to launch the Web UI.
+
+When `ROUTER_SERVICE_TOKEN` is set, clients must send it as a bearer token:
+
+```bash
+curl http://localhost:8000/route \
+  -H "Authorization: Bearer $ROUTER_SERVICE_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"prompt":"Hello"}'
+```
+
+The browser UI has a Router Service Token field for local testing. For a public web deployment, replace this shared-secret input with user authentication and a server-side session; do not distribute the shared service token to untrusted users.
 
 ---
 
@@ -126,7 +140,7 @@ Accuracy:      100.00%
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
 | `GET` | `/` | Serves interactive Web Chat UI |
-| `GET` | `/health` | Server health check & active sessions count |
-| `POST` | `/route` | Main routing API endpoint (accepts prompt, session_id, attachments, api_key) |
-| `POST` | `/upload_route` | Multipart file upload routing endpoint |
-| `DELETE` | `/session/{id}` | Clears conversation state for session |
+| `GET` | `/health` | Public health check, auth status, and active sessions count |
+| `POST` | `/route` | Protected routing API endpoint (accepts prompt, session_id, attachments, api_key) |
+| `POST` | `/upload_route` | Protected multipart file upload routing endpoint |
+| `DELETE` | `/session/{id}` | Protected endpoint that clears conversation state |
